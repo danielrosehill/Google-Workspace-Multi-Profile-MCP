@@ -1,6 +1,6 @@
 # Design
 
-Status: **design approved 2026-12-13, no code yet.** This document is written for whoever opens the repo next, human or agent.
+Status: **design approved 2026-12-13. Phase 1 (skeleton) implemented 2026-12-13** (`src/gwmp/`); live acceptance results in `docs/hosted-mcp-notes.md`. This document is written for whoever opens the repo next, human or agent.
 
 ## Goal
 

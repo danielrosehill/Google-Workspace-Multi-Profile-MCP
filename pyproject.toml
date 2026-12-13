@@ -1,0 +1,40 @@
+[project]
+name = "gwmp"
+version = "1.0.0"
+description = "One MCP server, many Google Workspace accounts: a per-call profile over Google's hosted MCP servers plus direct-API tools."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=1.20",
+    "pydantic>=2.7",
+    "pyyaml>=6",
+    "httpx>=0.27",
+    "google-auth>=2.30",
+    "google-auth-oauthlib>=1.2",
+    "google-api-python-client>=2.130",
+]
+
+[project.scripts]
+gwmp = "gwmp.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gwmp"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

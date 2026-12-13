@@ -1,0 +1,7 @@
+.git
+.venv
+private
+tests
+**/__pycache__
+profiles.yaml
+tokens

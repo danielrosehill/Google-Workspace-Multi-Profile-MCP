@@ -1,0 +1,96 @@
+"""MCP client for Google's hosted Workspace MCP servers (`https://<product>mcp.googleapis.com/mcp/v1`).
+
+Each call opens a Streamable HTTP session with the profile's OAuth access token as a bearer token,
+calls one tool and closes. Failures are reported plainly as HostedMCPError; there is no silent
+fallback to the REST API. What the endpoints actually return is recorded in docs/hosted-mcp-notes.md.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+from mcp.shared.exceptions import McpError
+
+ENDPOINTS = {
+    "gmail": "https://gmailmcp.googleapis.com/mcp/v1",
+    "drive": "https://drivemcp.googleapis.com/mcp/v1",
+    "calendar": "https://calendarmcp.googleapis.com/mcp/v1",
+    "docs": "https://docsmcp.googleapis.com/mcp/v1",
+    "sheets": "https://sheetsmcp.googleapis.com/mcp/v1",
+    "slides": "https://slidesmcp.googleapis.com/mcp/v1",
+    "chat": "https://chatmcp.googleapis.com/mcp/v1",
+    "tasks": "https://tasksmcp.googleapis.com/mcp/v1",
+    "people": "https://people.googleapis.com/mcp/v1",
+}
+
+
+class HostedMCPError(RuntimeError):
+    """The hosted MCP call failed (auth, setup, protocol or tool error). The message says which."""
+
+
+_SETUP_HINT = (
+    "Check that the profile's OAuth client is flagged 'Use this client for an AI-powered agent' and that "
+    "the product's MCP API (e.g. gmailmcp.googleapis.com) is enabled in the client's GCP project. "
+    "See docs/hosted-mcp-notes.md."
+)
+
+
+def _http_status_errors(exc: BaseException) -> list[httpx.HTTPStatusError]:
+    """Find HTTPStatusErrors, including inside ExceptionGroups raised by the anyio task group."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return [exc]
+    found: list[httpx.HTTPStatusError] = []
+    for sub in getattr(exc, "exceptions", ()) or ():
+        found += _http_status_errors(sub)
+    if exc.__cause__ is not None:
+        found += _http_status_errors(exc.__cause__)
+    return found
+
+
+def _describe(product: str, tool: str, exc: BaseException) -> str:
+    for e in _http_status_errors(exc):
+        r = e.response
+        try:
+            body = r.text[:800]
+        except Exception:
+            body = "<unreadable body>"
+        hint = f" {_SETUP_HINT}" if r.status_code in (401, 403) else ""
+        return f"Hosted {product} MCP `{tool}` failed: HTTP {r.status_code} {r.reason_phrase}: {body}{hint}"
+    if isinstance(exc, McpError):
+        return f"Hosted {product} MCP `{tool}` returned an MCP error: {exc.error.message}"
+    return f"Hosted {product} MCP `{tool}` failed: {type(exc).__name__}: {exc}"
+
+
+def _result_payload(result: Any) -> Any:
+    """Prefer structuredContent; else parse text content as JSON; else return the text."""
+    if getattr(result, "structuredContent", None) is not None:
+        return result.structuredContent
+    texts = [c.text for c in result.content if getattr(c, "type", None) == "text"]
+    joined = "\n".join(texts)
+    try:
+        return json.loads(joined) if joined else {}
+    except ValueError:
+        return joined
+
+
+async def call_tool(product: str, tool: str, arguments: dict[str, Any], access_token: str,
+                    timeout: float = 60.0) -> Any:
+    url = ENDPOINTS[product]
+    headers = {"Authorization": f"Bearer {access_token}"}
+    try:
+        async with streamablehttp_client(url, headers=headers, timeout=timeout) as (read, write, _sid):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool(tool, {k: v for k, v in arguments.items() if v is not None})
+    except HostedMCPError:
+        raise
+    except Exception as e:  # ExceptionGroup from anyio, httpx and MCP errors
+        raise HostedMCPError(_describe(product, tool, e)) from e
+    if result.isError:
+        detail = "\n".join(getattr(c, "text", "") for c in result.content)
+        raise HostedMCPError(f"Hosted {product} MCP `{tool}` returned a tool error: {detail}")
+    return _result_payload(result)
