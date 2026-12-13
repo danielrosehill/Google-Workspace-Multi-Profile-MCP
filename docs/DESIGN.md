@@ -60,6 +60,13 @@ agent ── MCP ──> this server ── profile router ──┬─> Google 
 - **Native tools (direct API):** used where the hosted servers fall short, or where we need control.
   - **Gmail send, reply, forward and draft.** This avoids the elicitation dead end and is where body and header processing happens:
     - **RTL auto-wrap.** If the body contains Hebrew, Arabic, Farsi or Urdu letters and the HTML has no `dir="rtl"`, convert it to HTML and wrap it in `<div dir="rtl" lang="..." style="direction:rtl;text-align:right">`. Plain text is converted to escaped HTML with line breaks, and a plain-text alternative is always kept. Keep runs of Latin letters and digits intact with `<bdi>`/`dir="ltr"` spans where needed. Each profile can switch this off with `rtl_auto: false`.
+    - **RTL guard (catch-all, added 2026-12-13).** Every outbound path goes through one final check: send, reply, forward, and draft create and update. After the MIME message is built, the check re-parses it. Any RTL body that has no `dir="rtl"` in effect, or that went out as text/plain only, is re-wrapped and rebuilt. If it can't be fixed, the send is refused. An unwrapped RTL body never leaves the server, whichever tool or body format the caller used.
+    - **Signatures are first-class.** The server matches the previous server's behaviour:
+      - It uses the send-as identity that matches `from_email`, else the default.
+      - The signature is wrapped in Gmail's signature marker (`<div data-smartmail="gmail_signature">`), and drafts get one too.
+      - The plain-text alternative keeps the signature's line breaks.
+      - If a signature was explicitly requested and can't be fetched, that's an error. "No signature configured" is not.
+      - A profile `defaults.signature` overrides Gmail's.
     - **Non-ASCII subjects:** RFC 2047 encoded words must never start or end with whitespace. The bug was found 2026-11-19: Hebrew subjects lost their spaces in Gmail. Port the test from the old fork, `tests/gmail/test_subject_encoding.py`.
     - **Attachments** by `url`, by `content` (base64) or as Drive file IDs. A missing or unreadable attachment is an **error**, never silently skipped. The old server dropped `path` attachments silently.
     - `from_name` and signature defaults come from the profile.
