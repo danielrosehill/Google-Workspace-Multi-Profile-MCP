@@ -78,7 +78,7 @@ async def main() -> int:
             msg_id = sent.get("message_id")
 
         if msg_id:
-            gmail = app.service(prof.name, "gmail", "v1")
+            gmail = app.service(prof, "gmail", "v1")
             raw_b64 = gmail.users().messages().get(userId="me", id=msg_id, format="raw").execute()["raw"]
             raw = base64.urlsafe_b64decode(raw_b64)
             subj = str(make_header(decode_header(message_from_bytes(raw)["Subject"])))

@@ -76,7 +76,7 @@ async def main() -> int:
 
     app = App()
     prof = app.router.profile(args.profile)
-    gmail = app.service(prof.name, "gmail", "v1")
+    gmail = app.service(prof, "gmail", "v1")
     report: dict = {"profile": prof.name, "tag": TAG, "steps": {}, "checks": {}}
     checks = report["checks"]
     server = create_server(app)

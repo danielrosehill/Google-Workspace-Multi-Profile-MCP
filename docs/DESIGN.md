@@ -1,6 +1,6 @@
 # Design
 
-Status: **design approved 2026-12-13. Phase 1 (skeleton) done 2026-12-13, released as v1.00:** unit tests in CI, and a live send, read-back and hosted search passed (`scripts/live_check.py`, `docs/hosted-mcp-notes.md`). **Phase 2 (Gmail native set) done 2026-12-13, released as v1.01:** 25/25 live checks passed (`scripts/live_check_phase2.py`). The only part not yet tested live is permanent delete with `confirm=true`, because the live token has not been re-consented with `mail.google.com`. This document is written for whoever opens the repo next, human or agent.
+Status: **design approved 2026-12-13. Phase 1 (skeleton) done 2026-12-13, released as v1.00:** unit tests in CI, and a live send, read-back and hosted search passed (`scripts/live_check.py`, `docs/hosted-mcp-notes.md`). **Phase 2 (Gmail native set) done 2026-12-13, released as v1.01:** 25/25 live checks passed (`scripts/live_check_phase2.py`). The only part not yet tested live is permanent delete with `confirm=true`, because the live token has not been re-consented with `mail.google.com`. **Phase 3, part 1 (users → accounts, aliases, Gmail labels and filters) done 2026-12-13, released as v1.02:** 131 unit tests, and 14/14 live checks passed on the personal account (`scripts/live_check_phase3.py`, run tag `20261213230421`, no leftovers). This document is written for whoever opens the repo next, human or agent.
 
 ## Goal
 
@@ -87,7 +87,7 @@ agent ── MCP ──> this server ── profile router ──┬─> Google 
 
 1. **Skeleton.** Profile loader, router, a `list_profiles` tool, and one delegated read tool (`search_threads` → `search_gmail_messages`) plus native `send_gmail_message` with RTL and subject fixes. Unit tests run in CI. Live test on one profile: send a Hebrew email to self and check `dir="rtl"` in the sent HTML.
 2. **Gmail native set.** Reply, forward and draft; batch metadata; delete tools; persistent attachment links. *Done in v1.01. It also covers the RTL guard, signature parity, `from_email`, `update_gmail_draft`, `get_gmail_message_content`, `get_gmail_thread_content` and `get_drive_file_download_url`.*
-3. **Delegated surface.** Mirror Drive, Calendar, Docs, Sheets, Tasks and People, then add Drive upload.
+3. **Multi-tenancy and delegated surface.** Users → accounts with isolation, aliases, Gmail labels and filters *(done 2026-12-13, v1.02)*. Then mirror Drive, Calendar, Docs, Sheets, Tasks and People, add Drive upload and native Contacts write. Parity tracking: `docs/parity.md`.
 4. **Second profile and service-account mode.** Add the business account and verify isolation: a call on profile A can never act as B.
 5. **Cutover.** Register with the gateway, run alongside the old upstreams, switch skills over, then retire the old fork.
 
@@ -102,19 +102,49 @@ agent ── MCP ──> this server ── profile router ──┬─> Google 
 - **Signature direction.** The inner `dir` is `rtl` when RTL letters are at least as many as Latin letters, otherwise `ltr` (the old marker). Hebrew words inside an LTR signature are isolated by the guard rule.
 - **Sender.** The sender is the profile's address unless `from_email` names a verified send-as alias. Unlike the old fork, a Gmail default alias is not picked implicitly.
 - **Results are JSON objects**, not the old formatted text. Tool names and parameters match the old server, with additions: `from_email` validation, `update_gmail_draft`, and `attachment_index` on downloads.
-- **Not ported yet:** the label and filter tools (`list_gmail_labels`, `manage_gmail_label`, `modify_gmail_message_labels`, `batch_modify_gmail_message_labels`, `list_gmail_filters`, `manage_gmail_filter`) and `get_gmail_threads_content_batch`. They are needed before cutover (phase 3 or 5). Inline `content_id` attachments are attached as normal attachments.
+- **Ported in phase 3 (2026-12-13):** the label and filter tools (`list_gmail_labels`, `manage_gmail_label`, `modify_gmail_message_labels`, `batch_modify_gmail_message_labels`, `list_gmail_filters`, `manage_gmail_filter`) and `get_gmail_threads_content_batch`. They keep the old names and parameters, return JSON, and live in `gmail_labels.py`. Inline `content_id` attachments are still attached as normal attachments.
 
-## Multi-tenancy (planned for phase 3, 2026-12-13)
+## Multi-tenancy (decided and built in phase 3, 2026-12-13)
 
-- **Two levels.** A server serves several **users** (people in one household or team), and each user has one or more **accounts** (Google accounts, the current "profiles").
-- **Isolation.** A call made as one user can never list, use or download from another user's accounts, tokens or stored files. Within a user, the account is chosen per call (`profile` / `user_google_email`), as today.
-- **Config and storage.** A `users:` level sits above the profiles, with per-user token and file directories. Single-user `profiles.yaml` configs keep working.
-- **Open: how the caller's user is established.** Options:
-  - a per-user bearer token;
-  - a per-user URL path (`/u/<user>/mcp`);
-  - a trusted identity header from an MCP gateway.
+- **Two levels.** A server serves several **users** (people in one household or team). Each user has one or more **accounts**: Google accounts, the "profiles" of v1.00.
+- **Config.**
+  - A top-level `users:` map. Each user has `accounts:` (same fields as a profile), `aliases:` (alias → account), an optional `default_account`, and `bearer_token_sha256:`. See `users.example.yaml`.
+  - A v1.00 `profiles:` file loads unchanged as one user named `default` with `identity: single`.
+  - Code: `config.load_config`, `config.resolve_account`.
+- **Identity: how a call is attributed to a user** (`identity.py`, config `identity:`). Decided by the author on 2026-12-13: the per-user bearer token is the solid default. The mode stays a config choice because the server is public.
+  - `bearer` is the default with several users.
+    - The `Authorization: Bearer` token decides the user. The config holds only its SHA-256 (`gwmp token <user>`).
+    - `BearerGate` refuses MCP requests with no valid token, with a 401. Each tool resolves the user again.
+    - A `user` argument that disagrees with the token is an error.
+    - For a gateway: register one upstream per user, each with that user's token.
+  - `declared`: the caller passes `user`. This matches agents that already know whom they act for. Use it on trusted networks only.
+  - `single` is the default with one user.
+  - A valid bearer token always wins. On stdio the user is `$GWMP_USER`, else the declared `user`, else the only user.
+- **Aliases** are per user and matched case- and space-insensitively.
+  - Example: `work: business`, so "in my work account" → `profile="work"`.
+  - An account can also be selected by its email.
+  - `list_profiles` shows each account's aliases and the default.
+- **Isolation.**
+  - User level: identity → user happens before any account lookup, and account lookup only searches that user's accounts. Errors list only the caller's accounts. In bearer mode they never name other users.
+  - Account level:
+    - Credentials are cached and locked per `user/account` (`Profile.key`).
+    - Config loading refuses two accounts that share a token file, and two users that share a bearer token.
+  - Files: each user's downloads go to `<files dir>/<user>/` and are served at `/files/<user>/<id>`. A link resolves only within its user's directory. Single-user configs keep the flat layout.
+  - Proved by `tests/test_multiuser.py`.
+- **A second household member** reaches the server through the same gateway with their own token and does OAuth consent in their own browser. The consent URL comes from `gwmp auth <user>/<account> --start`.
 
-  It is decided before the refactor and recorded here.
+## Skills and plugin (planned, phase 3/5)
+
+The author's main uses, recorded 2026-12-13:
+- several accounts behind one server;
+- Google upstream rather than a third-party server;
+- right-to-left (Hebrew) correctness;
+- **cross-product actions in one request**, e.g. "email this person, send a calendar invite, add them to my contacts with their business address".
+
+Decisions:
+- **Cross-product workflows live in skills, not server tools.** A public companion plugin (in this repo, `plugin/`) holds generic skills that chain the tools, with account aliases ("my work account") resolved through `list_profiles`. Private details (who "work" is, signatures, house styles) stay in the user's config and private overlays.
+- **RTL.** The server already guarantees RTL for Gmail (the guard). Docs, Sheets, Slides and Calendar text written through this server should get the same treatment where the API allows it: paragraph direction in Docs, sheet `rightToLeft`. Until then, skills apply it. The generic RTL skills already exist in the public `rtl-skills` plugin; the companion plugin points to them and does not duplicate them.
+- **Server-side envelope rules** (Admin console content-compliance or routing rules that rewrite the envelope recipient) have no API. They are done by a browser-driven skill against admin.google.com, which already exists as a private Admin skill. It is a candidate for the public plugin once it is made generic.
 
 ## Open questions
 

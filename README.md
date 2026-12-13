@@ -1,6 +1,6 @@
 # Google Workspace Multi-Profile MCP
 
-One MCP server, many Google accounts. Every tool takes a `profile` argument, so agents use the same tools for a personal account, a business account, or anything else you configure.
+One MCP server, many people, many Google accounts. Each **user** (a person) has one or more **accounts** (Google accounts, also called profiles), and every tool takes a `profile` argument naming one of the caller's accounts by name, alias ("work") or email. Agents use the same tools for a personal account, a business account, or anything else you configure, and one user can never see or act on another user's accounts.
 
 - **Built on Google's official hosted Workspace MCP servers** (`*mcp.googleapis.com`) for search, reading, Drive, Calendar, Docs, Sheets and Tasks.
 - **Adds direct-API tools** where the hosted servers fall short:
@@ -12,18 +12,31 @@ One MCP server, many Google accounts. Every tool takes a `profile` argument, so 
   - bulk-mail metadata;
   - attachment links that survive a restart.
 
-**Status:** v1.01, phase 2 (Gmail native set): send, reply, forward, draft create/update, message/thread/batch reading, permanent delete and restart-proof download links, plus hosted search. Drive, Calendar, Docs, Sheets, Tasks and People mirrors are phase 3. See [docs/DESIGN.md](docs/DESIGN.md).
+**Status:** v1.01 shipped the Gmail native set: send, reply, forward, draft create/update, message/thread/batch reading, permanent delete and restart-proof download links, plus hosted search. Phase 3 is in progress. Done so far: users → accounts with per-user bearer tokens, account aliases, and the Gmail label, filter and batch-thread tools. Still to come: the Drive, Calendar, Docs, Sheets, Tasks and People mirrors. See [docs/DESIGN.md](docs/DESIGN.md) and the [parity table](docs/parity.md).
 
 ## Configuration
 
-Profiles live outside the repo, in `$GWMP_CONFIG_DIR/profiles.yaml` (default `~/.config/google-workspace-multi-profile-mcp/`). See [profiles.example.yaml](profiles.example.yaml). Relative paths are resolved against that directory. With one profile, `profile` may be omitted from tool calls; with two or more it is required.
+Config lives outside the repo, in `$GWMP_CONFIG_DIR/profiles.yaml` (default `~/.config/google-workspace-multi-profile-mcp/`). Relative paths are resolved against that directory. There are two formats:
+
+- **One person:** a top-level `profiles:` map. See [profiles.example.yaml](profiles.example.yaml). No auth on the MCP endpoint, so serve it locally or behind your own gateway.
+- **Several people:** a top-level `users:` map, each user with `accounts:`, optional `aliases:` (`work: business`) and `default_account`. See [users.example.yaml](users.example.yaml). `identity:` sets how a call is attributed to a user:
+  - `bearer` is the default for several users. The `Authorization: Bearer` token decides the user. Run `gwmp token <user>` to create one; the config stores only its SHA-256.
+  - `declared` takes the caller's `user` argument. Use it on trusted networks only.
+  - `single` means one user and no auth.
+
+  Per-user isolation:
+  - `list_profiles` and account lookup only ever see the caller's own accounts.
+  - Each account has its own token file, and sharing one is refused at load time.
+  - Download links are stored and served per user (`/files/<user>/<id>`).
+
+With one account, or a `default_account`, `profile` may be omitted from tool calls.
 
 Each OAuth profile needs a Google OAuth client (type *Desktop app*) from a GCP project with the Gmail API enabled. To use the hosted tools (search), the client must also be flagged **"Use this client for an AI-powered agent"** and the project must have the product's MCP API (e.g. `gmailmcp.googleapis.com`) enabled. See [docs/hosted-mcp-notes.md](docs/hosted-mcp-notes.md).
 
 ## Usage
 
 ```bash
-# Authorise a profile once. Prints a consent URL; open it in your browser, then paste back the
+# Authorise an account once (multi-user configs: gwmp auth <user>/<account>). Prints a consent URL; open it in your browser, then paste back the
 # http://localhost:8000/oauth2callback?... URL the browser lands on (it is fine that it fails to load).
 gwmp auth personal
 
@@ -33,6 +46,9 @@ gwmp auth personal --finish 'http://localhost:8000/oauth2callback?state=...&code
 
 # Confirm every token refreshes and belongs to the configured account
 gwmp check
+
+# Multi-user (identity: bearer): create a user's MCP token; put the printed hash in the config
+gwmp token alex
 
 # Run the server: stdio (default) or Streamable HTTP on :8000/mcp
 gwmp serve
@@ -44,6 +60,7 @@ Live acceptance checks (send only to the profile's own address):
 ```bash
 uv run python scripts/live_check.py --profile personal          # phase 1: one Hebrew send, read-back, hosted search
 uv run python scripts/live_check_phase2.py --profile personal   # phase 2: 3 sends (send, reply, forward) + one draft it deletes again
+PYTHONPATH=scripts uv run python scripts/live_check_phase3.py --profile personal   # labels, filters, threads; sends nothing, cleans up
 ```
 
 Docker (image built by CI on tags):
@@ -55,11 +72,11 @@ docker run -it -v $PWD/config:/config ghcr.io/danielrosehill/google-workspace-mu
 
 ### Tools
 
-Every tool also takes `profile` (optional with one profile) or, for compatibility with `taylorwilsdon/google_workspace_mcp`, `user_google_email`. Results are JSON.
+Every tool also takes `profile` (an account name, alias or email; optional with one account or a default) or, for compatibility with `taylorwilsdon/google_workspace_mcp`, `user_google_email`, plus `user` (only used in `declared` identity mode). Results are JSON.
 
 | Tool | Route | Notes |
 |---|---|---|
-| `list_profiles` | local | name, email, auth type, scopes; no secrets |
+| `list_profiles` | local | the caller's accounts: name, email, aliases, auth type, scopes, default; no secrets |
 | `search_gmail_messages(query, page_size, page_token)` | hosted `search_threads` | threads plus a flat `messages` list |
 | `send_gmail_message(to, subject, body, body_format, cc, bcc, thread_id, in_reply_to, references, attachments, include_signature, from_name, from_email, quote_original, reply_all, forward_message_id, include_forwarded_attachments)` | Gmail API | new mail, replies (`thread_id`: reply headers, `Re:` subject, `reply_all` recipients and `quote_original` derived from the thread) and forwards (`forward_message_id`: `Fwd:` subject, original attachments) |
 | `draft_gmail_message(...)` | Gmail API | same parameters as sending except `reply_all` is optional too; `to` optional |
@@ -71,6 +88,13 @@ Every tool also takes `profile` (optional with one profile) or, for compatibilit
 | `get_drive_file_download_url(file_id, export_format)` | Drive API | same store; Google Docs/Sheets/Slides/Drawings are exported (default pdf, xlsx for Sheets, png for Drawings) |
 | `batch_delete_gmail_messages(message_ids)` | Gmail API | **permanent**; needs scope `mail.google.com` |
 | `delete_gmail_messages_by_query(query, confirm, max_messages, include_spam_trash)` | Gmail API | counts only unless `confirm=true`; empty query refused; deleting needs `mail.google.com` |
+| `list_gmail_labels(prefix, compact, include_system)` | Gmail API | id, name, type, visibility, color |
+| `manage_gmail_label(action, name, label_id, label_list_visibility, message_list_visibility, background_color, text_color, clear_color)` | Gmail API | create / update (omitted fields kept) / delete; colors checked against Gmail's palette |
+| `modify_gmail_message_labels(message_id, add_label_ids, remove_label_ids)` | Gmail API | archive = remove `INBOX`, trash = add `TRASH` |
+| `batch_modify_gmail_message_labels(message_ids, add_label_ids, remove_label_ids, verify)` | Gmail API | message IDs; `verify` reads back and reports `changed` / `unchanged` / `not_found` |
+| `list_gmail_filters()` | Gmail API | criteria and action, with label names resolved |
+| `manage_gmail_filter(action, criteria, filter_action, filter_id, dry_run, max_messages)` | Gmail API | create / delete / update (recreated: new first, then old deleted; ID changes) / apply to existing mail (`dry_run` first; needs `gmail.modify`) |
+| `get_gmail_threads_content_batch(thread_ids, body_format)` | Gmail API | up to 100 threads; failing IDs go to `errors` |
 
 ### Outgoing mail
 

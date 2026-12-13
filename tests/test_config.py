@@ -47,10 +47,12 @@ def test_unknown_keys_are_rejected(tmp_path):
 def test_missing_token_is_a_clear_auth_error(one_profile):
     from gwmp.router import AuthError
 
+    r = Router.from_config(one_profile)
     with pytest.raises(AuthError, match="gwmp auth personal"):
-        Router.from_config(one_profile).credentials(None)
+        r.credentials(r.profile(None))
 
 
 def test_service_account_is_stubbed(two_profiles):
+    r = Router.from_config(two_profiles)
     with pytest.raises(NotImplementedError, match="phase 4"):
-        Router.from_config(two_profiles).credentials("business")
+        r.credentials(r.profile("business"))

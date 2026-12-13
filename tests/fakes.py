@@ -5,7 +5,7 @@
 
 import base64
 
-_RESOURCES = {"users", "messages", "drafts", "threads", "settings", "sendAs", "attachments"}
+_RESOURCES = {"users", "messages", "drafts", "threads", "settings", "sendAs", "attachments", "labels", "filters"}
 
 
 def b64u(data: bytes | str) -> str:

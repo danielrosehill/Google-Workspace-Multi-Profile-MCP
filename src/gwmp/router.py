@@ -1,9 +1,11 @@
-"""Profile router: profile name -> Profile -> refreshed Google credentials.
+"""Account router: (user, account) -> Profile -> refreshed Google credentials.
 
-Each profile's credentials are cached in memory and refreshed on demand. A refreshed OAuth token is
-written back to the profile's token file (atomically) so a restart does not need a new consent.
-Credentials are never shared between profiles: the cache key is the profile name, and each profile
-reads only its own token file.
+Each account's credentials are cached in memory and refreshed on demand. A refreshed OAuth token is
+written back to the account's token file (atomically) so a restart does not need a new consent.
+Credentials are never shared between accounts: the cache key is `user/account` (`Profile.key`),
+each account reads only its own token file, and config loading refuses two accounts sharing one.
+Callers resolve the user first (`identity.resolve_user`) and then the account within that user
+(`config.resolve_account`); this module never looks an account up across users.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from pathlib import Path
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 
-from .config import ConfigError, OAuthAuth, Profile, load_profiles, resolve_profile
+from .config import Config, ConfigError, OAuthAuth, Profile, User, load_config, resolve_account
 
 
 class AuthError(RuntimeError):
@@ -37,12 +39,16 @@ def _write_atomic(path: Path, text: str) -> None:
         raise
 
 
+def _ref(profile: Profile) -> str:
+    return profile.name if profile.user in ("", "default") else profile.key
+
+
 def load_oauth_credentials(profile: Profile) -> Credentials:
     auth = profile.auth
     assert isinstance(auth, OAuthAuth)
     if not auth.token.is_file():
         raise AuthError(
-            f"Profile {profile.name!r}: no token at {auth.token}. Run `gwmp auth {profile.name}` to authorise."
+            f"Profile {profile.name!r}: no token at {auth.token}. Run `gwmp auth {_ref(profile)}` to authorise."
         )
     try:
         info = json.loads(auth.token.read_text(encoding="utf-8"))
@@ -62,47 +68,67 @@ def load_oauth_credentials(profile: Profile) -> Credentials:
 
 
 class Router:
-    def __init__(self, profiles: dict[str, Profile]):
-        self.profiles = profiles
+    def __init__(self, config: Config):
+        self.config = config
         self._creds: dict[str, Credentials] = {}
-        self._locks: dict[str, threading.Lock] = {name: threading.Lock() for name in profiles}
+        self._locks: dict[str, threading.Lock] = {a.key: threading.Lock() for a in config.all_accounts()}
 
     @classmethod
     def from_config(cls, directory: Path | None = None) -> Router:
-        return cls(load_profiles(directory))
+        return cls(load_config(directory))
 
-    def profile(self, name: str | None) -> Profile:
-        return resolve_profile(self.profiles, name)
+    @property
+    def profiles(self) -> dict[str, Profile]:
+        """Single-user view (CLI, v1.00 callers). Multi-user code must go through `account()`."""
+        if len(self.config.users) != 1:
+            raise ConfigError("Several users are configured; name the account as <user>/<account>.")
+        return next(iter(self.config.users.values())).accounts
 
-    def credentials(self, name: str | None) -> tuple[Profile, Credentials]:
-        """Return the profile and valid (refreshed if needed) credentials for it. Blocking."""
-        prof = self.profile(name)
-        with self._locks[prof.name]:
-            creds = self._creds.get(prof.name)
+    def account(self, user: User, name: str | None) -> Profile:
+        return resolve_account(user, name)
+
+    def profile(self, ref: str | None) -> Profile:
+        """CLI lookup: `<user>/<account>`, or an account name when only one user is configured."""
+        if ref and "/" in ref:
+            uname, _, aname = ref.partition("/")
+            user = self.config.users.get(uname)
+            if user is None:
+                raise ConfigError(f"Unknown user {uname!r}. Valid users: {', '.join(sorted(self.config.users))}")
+            return resolve_account(user, aname)
+        if len(self.config.users) != 1:
+            raise ConfigError("Several users are configured; name the account as <user>/<account>.")
+        return resolve_account(next(iter(self.config.users.values())), ref)
+
+    def credentials(self, prof: Profile) -> Credentials:
+        """Valid (refreshed if needed) credentials for a resolved account. Blocking."""
+        key = prof.key
+        if self._locks.get(key) is None:
+            raise ConfigError(f"Account {key!r} is not configured")
+        with self._locks[key]:
+            creds = self._creds.get(key)
             if creds is None:
                 if prof.auth.type == "service_account":
                     raise NotImplementedError(
                         f"Profile {prof.name!r}: service-account auth is planned for phase 4 (docs/DESIGN.md)."
                     )
                 creds = load_oauth_credentials(prof)
-                self._creds[prof.name] = creds
+                self._creds[key] = creds
             if not creds.valid:
                 if not creds.refresh_token:
                     raise AuthError(f"Profile {prof.name!r}: token expired and has no refresh token.")
                 try:
                     creds.refresh(Request())
                 except Exception as e:  # google.auth.exceptions.RefreshError and transport errors
-                    self._creds.pop(prof.name, None)
+                    self._creds.pop(key, None)
                     raise AuthError(
-                        f"Profile {prof.name!r}: token refresh failed ({e}). Re-run `gwmp auth {prof.name}`."
+                        f"Profile {prof.name!r}: token refresh failed ({e}). Re-run `gwmp auth {key}`."
                     ) from e
                 assert isinstance(prof.auth, OAuthAuth)
                 _write_atomic(prof.auth.token, creds.to_json())
-        return prof, creds
+        return creds
 
-    def access_token(self, name: str | None) -> tuple[Profile, str]:
-        prof, creds = self.credentials(name)
-        return prof, creds.token
+    def access_token(self, prof: Profile) -> str:
+        return self.credentials(prof).token
 
 
 __all__ = ["AuthError", "ConfigError", "Router", "load_oauth_credentials"]

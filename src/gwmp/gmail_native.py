@@ -603,6 +603,7 @@ async def get_gmail_thread_content(*, gmail_service: Any, thread_id: str, body_f
 
 
 async def get_gmail_attachment_content(*, gmail_service: Any, message_id: str, attachment_id: str | None = None,
+                                       owner: str | None = None,
                                        attachment_index: int | None = None, return_base64: bool = False) -> dict:
     """Download one attachment to the file store and return a link (or path) that survives restarts.
 
@@ -626,7 +627,7 @@ async def get_gmail_attachment_content(*, gmail_service: Any, message_id: str, a
     raw = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
     filename = (meta or {}).get("filename") or "attachment"
     mime_type = (meta or {}).get("mime_type") or _guess_mime(filename, None)
-    stored = files.save(raw, filename, mime_type)
+    stored = files.save(raw, filename, mime_type, owner=owner)
     out = {"message_id": message_id, **files.describe(stored)}
     if return_base64:
         out["content_base64"] = base64.b64encode(raw).decode("ascii")
@@ -666,7 +667,8 @@ def _download_drive(drive: Any, file_id: str, export_format: str | None) -> tupl
     return data, name, mt or _guess_mime(name, None)
 
 
-async def get_drive_file_download_url(*, drive_service: Any, file_id: str, export_format: str | None = None) -> dict:
+async def get_drive_file_download_url(*, drive_service: Any, file_id: str, export_format: str | None = None,
+                                      owner: str | None = None) -> dict:
     """Download (or export) a Drive file to the file store; return a link (or path) that survives restarts."""
     data, name, mt = await asyncio.to_thread(_download_drive, drive_service, file_id, export_format)
-    return {"file_id": file_id, **files.describe(files.save(data, name, mt))}
+    return {"file_id": file_id, **files.describe(files.save(data, name, mt, owner=owner))}

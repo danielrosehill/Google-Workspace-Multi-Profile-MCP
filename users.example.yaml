@@ -1,0 +1,51 @@
+# Several people on one server. Copy to $GWMP_CONFIG_DIR/profiles.yaml (the file name stays the same;
+# a top-level `users:` key selects this format). Never commit the real file, client secrets or tokens.
+#
+# identity: how a call is attributed to a user (see src/gwmp/identity.py)
+#   bearer   - Authorization: Bearer <token> decides the user. Default when there are several users.
+#              Make a token with `gwmp token <user>`, give the token to that user's MCP client and
+#              put only its SHA-256 here.
+#   declared - the caller passes `user`. Trusted networks only.
+#   single   - one user, no auth. Default when there is one user.
+identity: bearer
+
+users:
+  alex:
+    bearer_token_sha256:
+      - "0000000000000000000000000000000000000000000000000000000000000000"   # replace: `gwmp token alex`
+    default_account: personal        # used when a call names no account
+    aliases:                         # alias -> account; matched case-insensitively
+      work: business
+      my work account: business
+    accounts:
+      personal:
+        email: alex@example.com
+        auth:
+          type: oauth
+          client_secret: client_secret.json
+          token: tokens/alex/personal.json    # one token file per account; sharing one is refused
+        scopes: [gmail.modify, gmail.send, gmail.settings.basic, drive, calendar, contacts]
+        defaults:
+          from_name: Alex Example
+          rtl_auto: true
+      business:
+        email: alex@company.example
+        auth:
+          type: oauth
+          client_secret: client_secret_company.json
+          token: tokens/alex/business.json
+        scopes: [gmail.modify, gmail.send, gmail.settings.basic, drive, calendar, contacts]
+        defaults:
+          from_name: Alex Example, Company Ltd
+
+  sam:
+    bearer_token_sha256:
+      - "1111111111111111111111111111111111111111111111111111111111111111"   # replace: `gwmp token sam`
+    accounts:
+      personal:
+        email: sam@example.com
+        auth:
+          type: oauth
+          client_secret: client_secret.json
+          token: tokens/sam/personal.json
+        scopes: [gmail.modify, gmail.send, calendar]
