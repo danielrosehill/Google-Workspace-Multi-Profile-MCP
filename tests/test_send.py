@@ -4,45 +4,11 @@ from email.header import decode_header, make_header
 
 import httpx
 import pytest
+from fakes import FakeGmail
 
 from gwmp import gmail_native
 from gwmp.config import load_profiles
 from gwmp.gmail_native import AttachmentError, send_gmail_message
-
-
-class FakeGmail:
-    """Minimal stand-in for googleapiclient's Gmail service; records sends."""
-
-    def __init__(self, signature=""):
-        self.sent = []
-        self.signature = signature
-
-    def users(self):
-        return self
-
-    def messages(self):
-        return self
-
-    def settings(self):
-        return self
-
-    def sendAs(self):  # noqa: N802
-        return self
-
-    def list(self, userId):  # noqa: N803
-        return _Exec({"sendAs": [{"sendAsEmail": "me@example.org", "isDefault": True, "signature": self.signature}]})
-
-    def send(self, userId, body):  # noqa: N803
-        self.sent.append(body)
-        return _Exec({"id": "m1", "threadId": "t1"})
-
-
-class _Exec:
-    def __init__(self, v):
-        self.v = v
-
-    def execute(self):
-        return self.v
 
 
 @pytest.fixture

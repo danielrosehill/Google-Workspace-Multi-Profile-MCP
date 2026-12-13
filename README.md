@@ -12,7 +12,7 @@ One MCP server, many Google accounts. Every tool takes a `profile` argument, so 
   - bulk-mail metadata;
   - attachment links that survive a restart.
 
-**Status:** v1.00, phase 1 (skeleton): `list_profiles`, `search_gmail_messages` (hosted) and `send_gmail_message` (native). See [docs/DESIGN.md](docs/DESIGN.md).
+**Status:** v1.01, phase 2 (Gmail native set): send, reply, forward, draft create/update, message/thread/batch reading, permanent delete and restart-proof download links, plus hosted search. Drive, Calendar, Docs, Sheets, Tasks and People mirrors are phase 3. See [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Configuration
 
@@ -39,10 +39,11 @@ gwmp serve
 gwmp serve --transport http --host 0.0.0.0 --port 8000
 ```
 
-Live acceptance check (sends one test email to the profile's own address):
+Live acceptance checks (send only to the profile's own address):
 
 ```bash
-uv run python scripts/live_check.py --profile personal
+uv run python scripts/live_check.py --profile personal          # phase 1: one Hebrew send, read-back, hosted search
+uv run python scripts/live_check_phase2.py --profile personal   # phase 2: 3 sends (send, reply, forward) + one draft it deletes again
 ```
 
 Docker (image built by CI on tags):
@@ -52,19 +53,36 @@ docker run -v $PWD/config:/config -p 8000:8000 ghcr.io/danielrosehill/google-wor
 docker run -it -v $PWD/config:/config ghcr.io/danielrosehill/google-workspace-multi-profile-mcp:latest auth personal
 ```
 
-### Tools (phase 1)
+### Tools
+
+Every tool also takes `profile` (optional with one profile) or, for compatibility with `taylorwilsdon/google_workspace_mcp`, `user_google_email`. Results are JSON.
 
 | Tool | Route | Notes |
 |---|---|---|
 | `list_profiles` | local | name, email, auth type, scopes; no secrets |
-| `search_gmail_messages(query, profile, page_size, page_token)` | hosted `search_threads` | returns threads plus a flat `messages` list |
-| `send_gmail_message(to, subject, body, profile, body_format, cc, bcc, thread_id, in_reply_to, references, attachments, include_signature, from_name)` | Gmail API | RTL auto-wrap, safe non-ASCII subjects, attachments by `url` / `content` (base64) / `drive_file_id`; any attachment failure aborts the send |
+| `search_gmail_messages(query, page_size, page_token)` | hosted `search_threads` | threads plus a flat `messages` list |
+| `send_gmail_message(to, subject, body, body_format, cc, bcc, thread_id, in_reply_to, references, attachments, include_signature, from_name, from_email, quote_original, reply_all, forward_message_id, include_forwarded_attachments)` | Gmail API | new mail, replies (`thread_id`: reply headers, `Re:` subject, `reply_all` recipients and `quote_original` derived from the thread) and forwards (`forward_message_id`: `Fwd:` subject, original attachments) |
+| `draft_gmail_message(...)` | Gmail API | same parameters as sending except `reply_all` is optional too; `to` optional |
+| `update_gmail_draft(draft_id, body, subject, to, cc, bcc, body_format, attachments, keep_attachments, include_signature, from_name, from_email)` | Gmail API | replaces the body; recipients, subject, thread and reply headers default to the draft's; existing attachments kept by default |
+| `get_gmail_message_content(message_id, body_format, full, format)` | Gmail API | headers (incl. `List-Unsubscribe`, `List-Unsubscribe-Post`, `Auto-Submitted`), body (20,000 chars unless `full`), labels, attachments with a stable `index`. `message_id` is Gmail's ID; the RFC header is `message_id_header` |
+| `get_gmail_messages_content_batch(message_ids, format, body_format)` | Gmail API | `format="metadata"`: headers, labels and snippet, for bulk-mail triage. Failing IDs go to `errors` |
+| `get_gmail_thread_content(thread_id, body_format)` | Gmail API | every message in the thread |
+| `get_gmail_attachment_content(message_id, attachment_id, attachment_index, return_base64)` | Gmail API | saves to the file store; returns `download_url` (or `path`). Matches by ID, then by index (Gmail attachment IDs change) |
+| `get_drive_file_download_url(file_id, export_format)` | Drive API | same store; Google Docs/Sheets/Slides/Drawings are exported (default pdf, xlsx for Sheets, png for Drawings) |
+| `batch_delete_gmail_messages(message_ids)` | Gmail API | **permanent**; needs scope `mail.google.com` |
+| `delete_gmail_messages_by_query(query, confirm, max_messages, include_spam_trash)` | Gmail API | counts only unless `confirm=true`; empty query refused; deleting needs `mail.google.com` |
 
-`user_google_email` is accepted in place of `profile` for compatibility with `taylorwilsdon/google_workspace_mcp`.
+### Outgoing mail
+
+- **Signatures** follow the previous server: the send-as identity matching `from_email` (which must be a verified send-as alias), else the profile's address; wrapped in Gmail's marker `<div data-smartmail="gmail_signature">`, drafts included; the plain-text alternative keeps the signature's line breaks. A profile `defaults.signature` overrides Gmail's. If a signature is wanted and the send-as settings fail for any reason other than missing auth/scope (401, or 403 that is not a quota error), the send fails instead of going out unsigned.
+- **Attachments** (`url`, base64 `content`, or `drive_file_id`; forwarded and kept-draft attachments too) are all fetched before anything is sent. Any failure aborts. 25 MB total.
+- **Download links** (`get_gmail_attachment_content`, `get_drive_file_download_url`) are files on disk with a JSON sidecar, so they survive restarts: `$GWMP_FILES_DIR` (default `<config dir>/files`, put it on a persistent volume), lifetime `$GWMP_FILES_TTL` seconds (default 86400), served at `$GWMP_PUBLIC_URL/files/<id>` when `GWMP_PUBLIC_URL` is set, otherwise returned as a server path.
 
 ### Right-to-left bodies
 
-A body containing Hebrew, Arabic, Farsi or Urdu letters is sent as HTML wrapped in `<div dir="rtl" lang=".." style="direction:rtl;text-align:right">`, with the original plain text kept as the `text/plain` part. Runs of Latin letters and digits with separators (plate numbers, policy numbers, emails, URLs) are wrapped in `<span dir="ltr">` so they are not reordered. HTML that already has `dir="rtl"` is left alone. Turn it off per profile with `defaults.rtl_auto: false`.
+A body containing Hebrew, Arabic, Farsi or Urdu letters is sent as HTML wrapped in `<div dir="rtl" lang=".." style="direction:rtl;text-align:right">`, with the original plain text kept as the `text/plain` part. Runs of Latin letters and digits with separators (plate numbers, policy numbers, emails, URLs) are wrapped in `<span dir="ltr">` so they are not reordered. HTML in which every RTL text node already has `dir="rtl"` (or `auto`) in effect is left alone. The signature, quoted reply and forwarded original each get their own direction, so a Hebrew reply does not right-align an English quote.
+
+**The RTL guard.** Every send and draft write passes one final check (`outbound.finalise_outbound`, called only from `gmail_native.submit`, which is the only code that talks to the send/draft endpoints; a test enforces both). It re-parses the finished MIME message. Any text/html part with RTL text that has no `dir="rtl"` in effect is fixed, and so is an RTL body sent as text/plain only. If the result still fails, the send is refused. Repairs are reported in `rtl_guard_repairs`. Turn RTL handling off per profile with `defaults.rtl_auto: false`. That disables the guard too, and it logs a warning.
 
 ## Licence
 

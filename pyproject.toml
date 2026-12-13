@@ -1,6 +1,6 @@
 [project]
 name = "gwmp"
-version = "1.0.0"
+version = "1.1.0"
 description = "One MCP server, many Google Workspace accounts: a per-call profile over Google's hosted MCP servers plus direct-API tools."
 readme = "README.md"
 license = "MIT"
@@ -39,3 +39,4 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

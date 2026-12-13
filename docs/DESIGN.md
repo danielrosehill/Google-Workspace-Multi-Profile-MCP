@@ -1,6 +1,6 @@
 # Design
 
-Status: **design approved 2026-12-13. Phase 1 (skeleton) done 2026-12-13, released as v1.00:** unit tests in CI, and a live send, read-back and hosted search passed (`scripts/live_check.py`, `docs/hosted-mcp-notes.md`). This document is written for whoever opens the repo next, human or agent.
+Status: **design approved 2026-12-13. Phase 1 (skeleton) done 2026-12-13, released as v1.00:** unit tests in CI, and a live send, read-back and hosted search passed (`scripts/live_check.py`, `docs/hosted-mcp-notes.md`). **Phase 2 (Gmail native set) done 2026-12-13, released as v1.01:** 25/25 live checks passed (`scripts/live_check_phase2.py`). The only part not yet tested live is permanent delete with `confirm=true`, because the live token has not been re-consented with `mail.google.com`. This document is written for whoever opens the repo next, human or agent.
 
 ## Goal
 
@@ -86,10 +86,23 @@ agent ── MCP ──> this server ── profile router ──┬─> Google 
 ## Phases (test small, then scale)
 
 1. **Skeleton.** Profile loader, router, a `list_profiles` tool, and one delegated read tool (`search_threads` → `search_gmail_messages`) plus native `send_gmail_message` with RTL and subject fixes. Unit tests run in CI. Live test on one profile: send a Hebrew email to self and check `dir="rtl"` in the sent HTML.
-2. **Gmail native set.** Reply, forward and draft; batch metadata; delete tools; persistent attachment links.
+2. **Gmail native set.** Reply, forward and draft; batch metadata; delete tools; persistent attachment links. *Done in v1.01. It also covers the RTL guard, signature parity, `from_email`, `update_gmail_draft`, `get_gmail_message_content`, `get_gmail_thread_content` and `get_drive_file_download_url`.*
 3. **Delegated surface.** Mirror Drive, Calendar, Docs, Sheets, Tasks and People, then add Drive upload.
 4. **Second profile and service-account mode.** Add the business account and verify isolation: a call on profile A can never act as B.
 5. **Cutover.** Register with the gateway, run alongside the old upstreams, switch skills over, then retire the old fork.
+
+## Decisions (phase 2, 2026-12-13)
+
+- **`rtl_auto: false` turns off the guard as well as the auto-wrap.** The guard then logs a warning when RTL text goes out. This was the default proposal; reverse it in `outbound.finalise_outbound` if the guard should always run.
+- **Guard repair strategy** (`rtl.fix_html`):
+  1. If RTL text sits under the document's default direction, wrap the whole body in the RTL div.
+  2. If RTL text still sits under an explicit `dir="ltr"` ancestor, wrap each such text node in `<span dir="rtl">`.
+  3. Re-check. If the check still fails, refuse the send.
+  - `dir="auto"` counts as in effect.
+- **Signature direction.** The inner `dir` is `rtl` when RTL letters are at least as many as Latin letters, otherwise `ltr` (the old marker). Hebrew words inside an LTR signature are isolated by the guard rule.
+- **Sender.** The sender is the profile's address unless `from_email` names a verified send-as alias. Unlike the old fork, a Gmail default alias is not picked implicitly.
+- **Results are JSON objects**, not the old formatted text. Tool names and parameters match the old server, with additions: `from_email` validation, `update_gmail_draft`, and `attachment_index` on downloads.
+- **Not ported yet:** the label and filter tools (`list_gmail_labels`, `manage_gmail_label`, `modify_gmail_message_labels`, `batch_modify_gmail_message_labels`, `list_gmail_filters`, `manage_gmail_filter`) and `get_gmail_threads_content_batch`. They are needed before cutover (phase 3 or 5). Inline `content_id` attachments are attached as normal attachments.
 
 ## Open questions
 

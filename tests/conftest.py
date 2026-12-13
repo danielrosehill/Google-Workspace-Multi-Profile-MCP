@@ -34,3 +34,4 @@ def one_profile(tmp_path):
 @pytest.fixture
 def two_profiles(tmp_path):
     return write_profiles(tmp_path, TWO)
+

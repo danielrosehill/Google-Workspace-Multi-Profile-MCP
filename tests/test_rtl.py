@@ -1,6 +1,6 @@
 import re
 
-from gwmp.rtl import detect_lang, has_rtl, prepare_body
+from gwmp.rtl import detect_lang, fix_html, has_rtl, prepare_body, rtl_violations
 
 HEB = "שלום,\nמספר הרכב 77-702-13 ומספר הפוליסה 3027052193/26.\nפרטים: claims@example.org או https://example.org/a?b=1"
 
@@ -69,3 +69,25 @@ def test_already_rtl_html_is_left_alone():
 def test_opt_out():
     b = prepare_body(HEB, "plain", rtl_auto=False)
     assert b.html is None and b.plain == HEB and not b.rtl_applied
+
+
+def test_inner_rtl_element_does_not_exempt_the_rest():
+    src = '<div><p dir="rtl">שלום</p><p>עוד</p></div>'
+    b = prepare_body(src, "html")
+    assert b.rtl_applied and b.html.startswith('<div dir="rtl"')
+
+
+def test_rtl_only_inside_rtl_element_is_left_alone():
+    src = '<p>Hello</p><p dir="rtl">שלום</p>'
+    assert prepare_body(src, "html").html == src
+
+
+def test_violations_and_fix():
+    assert rtl_violations('<div dir="rtl"><span dir="ltr">ABC</span> שלום</div>') == []
+    assert rtl_violations('<div dir="auto">שלום</div>') == []
+    v = rtl_violations('<div dir="ltr">שלום</div><br><p>x</p>')
+    assert len(v) == 1 and v[0].under == "ltr"
+    assert rtl_violations("<style>.x{content:'שלום'}</style><p>x</p>") == []
+    fixed, actions = fix_html('<div dir="ltr">Name: <b>דניאל</b></div>')
+    assert fixed == '<div dir="ltr">Name: <b><span dir="rtl" lang="he">דניאל</span></b></div>'
+    assert actions == ["isolated 1 RTL text node(s) under dir=ltr"]
