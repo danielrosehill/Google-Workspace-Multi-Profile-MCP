@@ -50,7 +50,12 @@ def _http_status_errors(exc: BaseException) -> list[Any]:
     return found
 
 
-def _describe(product: str, tool: str, exc: BaseException) -> str:
+def _describe(product: str, tool: str, exc: BaseException, http_failures: list[tuple[int, str]]) -> str:
+    # mcp 2.x turns an HTTP error into a bare MCPError(-32603); the response hook kept the status and body.
+    if http_failures:
+        status, body = http_failures[-1]
+        hint = f" {_SETUP_HINT}" if status in (401, 403) else ""
+        return f"Hosted {product} MCP `{tool}` failed: HTTP {status}: {body}{hint}"
     for e in _http_status_errors(exc):
         r = e.response
         try:
@@ -80,8 +85,16 @@ async def call_tool(product: str, tool: str, arguments: dict[str, Any], access_t
                     timeout: float = 60.0) -> Any:
     url = ENDPOINTS[product]
     headers = {"Authorization": f"Bearer {access_token}"}
+    http_failures: list[tuple[int, str]] = []
+
+    async def keep_failures(response: httpx2.Response) -> None:
+        if response.status_code >= 400:
+            await response.aread()
+            http_failures.append((response.status_code, response.text[:800]))
+
     try:
-        async with httpx2.AsyncClient(headers=headers, timeout=timeout) as http:
+        async with httpx2.AsyncClient(headers=headers, timeout=timeout,
+                                      event_hooks={"response": [keep_failures]}) as http:
             async with streamable_http_client(url, http_client=http) as streams:
                 async with ClientSession(streams[0], streams[1]) as session:
                     await session.initialize()
@@ -89,7 +102,7 @@ async def call_tool(product: str, tool: str, arguments: dict[str, Any], access_t
     except HostedMCPError:
         raise
     except Exception as e:  # ExceptionGroup from anyio, httpx and MCP errors
-        raise HostedMCPError(_describe(product, tool, e)) from e
+        raise HostedMCPError(_describe(product, tool, e, http_failures)) from e
     if result.isError:
         detail = "\n".join(getattr(c, "text", "") for c in result.content)
         raise HostedMCPError(f"Hosted {product} MCP `{tool}` returned a tool error: {detail}")
