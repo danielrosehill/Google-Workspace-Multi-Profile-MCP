@@ -104,6 +104,18 @@ agent ── MCP ──> this server ── profile router ──┬─> Google 
 - **Results are JSON objects**, not the old formatted text. Tool names and parameters match the old server, with additions: `from_email` validation, `update_gmail_draft`, and `attachment_index` on downloads.
 - **Not ported yet:** the label and filter tools (`list_gmail_labels`, `manage_gmail_label`, `modify_gmail_message_labels`, `batch_modify_gmail_message_labels`, `list_gmail_filters`, `manage_gmail_filter`) and `get_gmail_threads_content_batch`. They are needed before cutover (phase 3 or 5). Inline `content_id` attachments are attached as normal attachments.
 
+## Multi-tenancy (planned for phase 3, 2026-12-13)
+
+- **Two levels.** A server serves several **users** (people in one household or team), and each user has one or more **accounts** (Google accounts, the current "profiles").
+- **Isolation.** A call made as one user can never list, use or download from another user's accounts, tokens or stored files. Within a user, the account is chosen per call (`profile` / `user_google_email`), as today.
+- **Config and storage.** A `users:` level sits above the profiles, with per-user token and file directories. Single-user `profiles.yaml` configs keep working.
+- **Open: how the caller's user is established.** Options:
+  - a per-user bearer token;
+  - a per-user URL path (`/u/<user>/mcp`);
+  - a trusted identity header from an MCP gateway.
+
+  It is decided before the refactor and recorded here.
+
 ## Open questions
 
 - Does `send_message` on the hosted Gmail server actually elicit for OAuth user tokens? This only matters if we ever want to delegate sending. The plan sends natively anyway.
