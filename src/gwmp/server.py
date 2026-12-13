@@ -138,29 +138,53 @@ def create_server(app: App | None = None, host: str = "127.0.0.1", port: int = 8
 # ---------------------------------------------------------------- CLI
 
 
-def _cmd_auth(profile_name: str, port: int) -> int:
-    """Installed-app OAuth flow. Prints a URL; the author consents in their own browser.
+def _cmd_auth(profile_name: str, port: int, step: str | None, response: str | None) -> int:
+    """Installed-app OAuth flow. The author consents in their own browser; no password is ever entered here.
 
-    The redirect goes to http://localhost:<port>/oauth2callback. When running on a headless host,
-    either forward the port (ssh -L <port>:localhost:<port> host) or paste the URL the browser lands
-    on (it will fail to load; that is fine) when prompted.
+    The redirect goes to http://localhost:<port>/oauth2callback. On a headless host the browser lands on a
+    page that fails to load; that is expected: copy its full URL.
+
+    Interactive:      gwmp auth <profile>              (prints URL, then asks for the redirected URL)
+    Two-step (agents): gwmp auth <profile> --start     (prints URL, saves PKCE state next to the token)
+                      gwmp auth <profile> --finish URL (exchanges the code, writes the token)
     """
     from google_auth_oauthlib.flow import InstalledAppFlow
 
+    os.environ.setdefault("OAUTHLIB_INSECURE_TRANSPORT", "1")  # the localhost redirect is http
+    os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")  # Google may return a superset (openid)
     router = Router.from_config()
     prof = router.profile(profile_name)
     if not isinstance(prof.auth, OAuthAuth):
         print(f"Profile {prof.name!r} is not an OAuth profile.", file=sys.stderr)
         return 2
-    flow = InstalledAppFlow.from_client_secrets_file(str(prof.auth.client_secret), scopes=prof.scopes)
-    flow.redirect_uri = f"http://localhost:{port}/oauth2callback"
-    url, _ = flow.authorization_url(access_type="offline", prompt="consent", login_hint=prof.email)
-    print(f"Authorise profile {prof.name!r} ({prof.email}). Open this URL and consent:\n\n{url}\n")
-    redirected = input("Paste the full URL the browser was redirected to: ").strip()
-    os.environ.setdefault("OAUTHLIB_INSECURE_TRANSPORT", "1")  # localhost redirect is http
-    os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
+    pending = prof.auth.token.with_name(f".pending-{prof.name}.json")
+    redirect = f"http://localhost:{port}/oauth2callback"
+
+    if step == "finish":
+        if not pending.is_file():
+            print(f"No pending auth for {prof.name!r}; run `gwmp auth {prof.name} --start` first.", file=sys.stderr)
+            return 2
+        st = json.loads(pending.read_text(encoding="utf-8"))
+        flow = InstalledAppFlow.from_client_secrets_file(str(prof.auth.client_secret), scopes=prof.scopes,
+                                                         state=st["state"], code_verifier=st["code_verifier"])
+        flow.redirect_uri = st["redirect_uri"]
+        redirected = response or ""
+    else:
+        flow = InstalledAppFlow.from_client_secrets_file(str(prof.auth.client_secret), scopes=prof.scopes,
+                                                         autogenerate_code_verifier=True)
+        flow.redirect_uri = redirect
+        url, state = flow.authorization_url(access_type="offline", prompt="consent", login_hint=prof.email)
+        print(f"Authorise profile {prof.name!r} ({prof.email}). Open this URL and consent:\n\n{url}\n")
+        if step == "start":
+            _write_atomic(pending, json.dumps({"state": state, "code_verifier": flow.code_verifier,
+                                               "redirect_uri": redirect}))
+            print(f"Then run: gwmp auth {prof.name} --finish '<redirected URL>'")
+            return 0
+        redirected = input("Paste the full URL the browser was redirected to: ").strip()
+
     flow.fetch_token(authorization_response=redirected)
     _write_atomic(prof.auth.token, flow.credentials.to_json())
+    pending.unlink(missing_ok=True)
     print(f"Token written to {prof.auth.token}")
     return 0
 
@@ -195,13 +219,17 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("auth", help="authorise an OAuth profile")
     a.add_argument("profile")
     a.add_argument("--port", type=int, default=8000, help="redirect port (default 8000)")
+    g = a.add_mutually_exclusive_group()
+    g.add_argument("--start", action="store_true", help="print the consent URL and save state, then exit")
+    g.add_argument("--finish", metavar="URL", help="complete a --start with the redirected URL")
     c = sub.add_parser("check", help="refresh tokens and confirm each profile's account")
     c.add_argument("profile", nargs="?")
     args = ap.parse_args(argv)
 
     try:
         if args.cmd == "auth":
-            return _cmd_auth(args.profile, args.port)
+            step = "start" if args.start else ("finish" if args.finish else None)
+            return _cmd_auth(args.profile, args.port, step, args.finish)
         if args.cmd == "check":
             return _cmd_check(args.profile)
     except (ConfigError, AuthError) as e:
