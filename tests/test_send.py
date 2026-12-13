@@ -107,7 +107,7 @@ async def test_hebrew_send_end_to_end(profile):
     msg = message_from_bytes(raw, policy=policy.default)
     assert str(make_header(decode_header(message_from_bytes(raw)["Subject"]))) == subject
     html = msg.get_body(("html",)).get_content()
-    plain = msg.get_body(("plain",)).get_content()
+    plain = msg.get_body(("plain",)).get_content().replace("\r\n", "\n")
     assert 'dir="rtl"' in html and '<span dir="ltr">77-702-13</span>' in html
     assert "<b>Daniel</b>" in html and plain.startswith(body) and "Daniel" in plain
     assert len(list(msg.iter_attachments())) == 2
