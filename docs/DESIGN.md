@@ -1,6 +1,6 @@
 # Design
 
-Status: **design approved 2026-12-13. Phase 1 (skeleton) implemented 2026-12-13** (`src/gwmp/`); live acceptance results in `docs/hosted-mcp-notes.md`. This document is written for whoever opens the repo next, human or agent.
+Status: **design approved 2026-12-13. Phase 1 (skeleton) done 2026-12-13, released as v1.00:** unit tests in CI, and a live send, read-back and hosted search passed (`scripts/live_check.py`, `docs/hosted-mcp-notes.md`). This document is written for whoever opens the repo next, human or agent.
 
 ## Goal
 

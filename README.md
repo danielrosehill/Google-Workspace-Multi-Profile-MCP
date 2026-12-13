@@ -12,7 +12,7 @@ One MCP server, many Google accounts. Every tool takes a `profile` argument, so 
   - bulk-mail metadata;
   - attachment links that survive a restart.
 
-**Status:** phase 1 (skeleton): `list_profiles`, `search_gmail_messages` (hosted) and `send_gmail_message` (native). See [docs/DESIGN.md](docs/DESIGN.md).
+**Status:** v1.00, phase 1 (skeleton): `list_profiles`, `search_gmail_messages` (hosted) and `send_gmail_message` (native). See [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Configuration
 
@@ -27,12 +27,22 @@ Each OAuth profile needs a Google OAuth client (type *Desktop app*) from a GCP p
 # http://localhost:8000/oauth2callback?... URL the browser lands on (it is fine that it fails to load).
 gwmp auth personal
 
+# Headless host: two steps; --start saves PKCE state, --finish takes the redirected URL
+gwmp auth personal --start
+gwmp auth personal --finish 'http://localhost:8000/oauth2callback?state=...&code=...'
+
 # Confirm every token refreshes and belongs to the configured account
 gwmp check
 
 # Run the server: stdio (default) or Streamable HTTP on :8000/mcp
 gwmp serve
 gwmp serve --transport http --host 0.0.0.0 --port 8000
+```
+
+Live acceptance check (sends one test email to the profile's own address):
+
+```bash
+uv run python scripts/live_check.py --profile personal
 ```
 
 Docker (image built by CI on tags):

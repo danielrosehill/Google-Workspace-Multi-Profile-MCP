@@ -18,6 +18,19 @@ These are notes from calling Google's hosted Workspace MCP servers from this pro
 - **`gmailmcp.googleapis.com` must be enabled.** Having `gmail.googleapis.com` enabled is not enough. Check with `gcloud services list --enabled --project <number> | grep mcp`. On 2026-12-13 the author's project had the Gmail and Drive APIs but no MCP API.
 - **The OAuth client must be flagged "Use this client for an AI-powered agent".** `gcloud` doesn't show this flag. Check it in the Cloud Console under **Google Auth Platform → Clients → (client)**.
 
+### Live acceptance, 2026-12-13 (`scripts/live_check.py`, run on a separate host)
+
+- **The hosted search works with a valid user token.** `search_threads` via `search_gmail_messages` found the message just sent, on the first poll.
+  - The client was a **new** OAuth client (type Web application), created with the AI-agent flag already on, in a project with `gmailmcp.googleapis.com` enabled. Search succeeded within about 10 minutes of creating the client.
+  - Scopes granted: `gmail.modify`, `gmail.send`, `gmail.settings.basic`, `drive.readonly`, `openid` and `userinfo.email`.
+- **Turning the AI-agent flag on for an existing client** brings up a confirmation that says it "may affect how your application works" and may not be reversible. We didn't flag the shared client the old servers use. We created a dedicated client instead. Do the same unless the client is used only by this server.
+
+### OAuth consent from a headless host: gotchas
+
+- **Use `gwmp auth <profile> --start` / `--finish <url>`.** The PKCE verifier and `state` are saved to `tokens/.pending-<profile>.json` between the two steps.
+- **Watch for Chrome replaying a stale callback.** If a tab is left on the failed `localhost:8000/oauth2callback?...` page, Chrome re-requests that URL as soon as something starts listening on port 8000. A one-shot catcher will take this stale request, and `--finish` then fails with `MismatchingStateError`. Have any local catcher accept only the request whose `state` matches the pending one.
+- **Browser-automation tools can redact the address.** The `code` and `state` query values may come back as `REDACTED`, so reading the address from the tab doesn't work. Catch the redirect with a listener, or have the human paste it.
+
 ### Still to confirm
 
 - Whether a valid token on a client without the AI-agent flag gets a 403, and what that error body says.
