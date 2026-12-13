@@ -33,9 +33,13 @@ BODY = (
 )
 
 
+def _is_error(result) -> bool:
+    return bool(getattr(result, "is_error", getattr(result, "isError", False)))
+
+
 def _payload(result) -> dict:
-    if getattr(result, "structuredContent", None):
-        sc = result.structuredContent
+    sc = getattr(result, "structured_content", getattr(result, "structuredContent", None))
+    if sc:
         return sc.get("result", sc) if isinstance(sc, dict) else sc
     text = "".join(getattr(c, "text", "") for c in result.content)
     try:
@@ -67,7 +71,7 @@ async def main() -> int:
             })
             sent = _payload(res)
             report["send"] = sent
-            if res.isError:
+            if _is_error(res):
                 report["checks"]["send"] = False
                 print(json.dumps(report, ensure_ascii=False, indent=1))
                 return 1
@@ -103,7 +107,7 @@ async def main() -> int:
                 res = await client.call_tool("search_gmail_messages",
                                              {"profile": prof.name, "query": query, "page_size": 5})
                 out = _payload(res)
-                if res.isError:
+                if _is_error(res):
                     report["search_error"] = out
                     break
                 ids = [m.get("message_id") for m in out.get("messages", [])]

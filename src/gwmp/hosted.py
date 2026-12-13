@@ -71,8 +71,9 @@ def _describe(product: str, tool: str, exc: BaseException, http_failures: list[t
 
 def _result_payload(result: Any) -> Any:
     """Prefer structuredContent; else parse text content as JSON; else return the text."""
-    if getattr(result, "structuredContent", None) is not None:
-        return result.structuredContent
+    structured = getattr(result, "structured_content", getattr(result, "structuredContent", None))
+    if structured is not None:
+        return structured
     texts = [c.text for c in result.content if getattr(c, "type", None) == "text"]
     joined = "\n".join(texts)
     try:
@@ -103,7 +104,7 @@ async def call_tool(product: str, tool: str, arguments: dict[str, Any], access_t
         raise
     except Exception as e:  # ExceptionGroup from anyio, httpx and MCP errors
         raise HostedMCPError(_describe(product, tool, e, http_failures)) from e
-    if result.isError:
+    if getattr(result, "is_error", getattr(result, "isError", False)):
         detail = "\n".join(getattr(c, "text", "") for c in result.content)
         raise HostedMCPError(f"Hosted {product} MCP `{tool}` returned a tool error: {detail}")
     return _result_payload(result)
