@@ -1,0 +1,26 @@
+# Copy to $GWMP_CONFIG_DIR/profiles.yaml (default ~/.config/google-workspace-multi-profile-mcp/).
+# Never commit the real file, client secrets or tokens.
+
+profiles:
+  personal:
+    email: you@example.com
+    auth:
+      type: oauth                      # oauth | service_account
+      client_secret: client_secret_personal.json   # relative to the config dir
+      token: tokens/personal.json
+    scopes: [gmail.modify, gmail.send, drive, calendar, documents, spreadsheets, tasks, contacts.readonly]
+    defaults:
+      from_name: Your Name
+      include_signature: true
+      rtl_auto: true                   # wrap Hebrew/Arabic bodies in RTL HTML
+
+  business:
+    email: you@company.example
+    auth:
+      type: service_account            # domain-wide delegation
+      key: sa-company.json
+      subject: you@company.example
+    scopes: [gmail.modify, gmail.send, drive]
+    defaults:
+      from_name: Your Name, Company Ltd
+      rtl_auto: true
