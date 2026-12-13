@@ -7,3 +7,5 @@
 - **Tool names stay compatible with `taylorwilsdon/google_workspace_mcp`** for the tools listed in DESIGN.md, so existing skills keep working.
 - **Never auto-accept Google MCP elicitation prompts.**
 - **Never skip a requested attachment silently.**
+
+- **Sprints:** definitions live in `private/sprints/` (gitignored, may contain author-specific details). "Launch sprint NN" means read `private/sprints/sprint-NN-*.md` and `docs/DESIGN.md`, then do it.

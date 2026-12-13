@@ -1,0 +1,14 @@
+# Private working notes, sprint definitions and author-specific deployment details
+private/
+
+# Real profile config, credentials and tokens
+profiles.yaml
+*client_secret*.json
+tokens/
+.env
+
+# Python
+__pycache__/
+.venv/
+*.pyc
+.pytest_cache/
