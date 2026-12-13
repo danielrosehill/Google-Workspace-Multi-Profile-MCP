@@ -18,7 +18,7 @@ import sys
 from typing import Annotated, Any, Literal
 
 from googleapiclient.discovery import build
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
 from . import __version__, gmail_native, hosted
@@ -59,9 +59,9 @@ class App:
         return build(api, version, credentials=creds, cache_discovery=False)
 
 
-def create_server(app: App | None = None, host: str = "127.0.0.1", port: int = 8000) -> FastMCP:
+def create_server(app: App | None = None) -> MCPServer:
     app = app or App()
-    mcp = FastMCP("google-workspace-multi-profile", instructions=INSTRUCTIONS, host=host, port=port)
+    mcp = MCPServer("google-workspace-multi-profile", instructions=INSTRUCTIONS, version=__version__)
 
     @mcp.tool()
     def list_profiles() -> list[dict[str, Any]]:
@@ -236,8 +236,11 @@ def main(argv: list[str] | None = None) -> int:
         print(str(e), file=sys.stderr)
         return 2
 
-    server = create_server(host=args.host, port=args.port)
-    server.run("streamable-http" if args.transport == "http" else "stdio")
+    server = create_server()
+    if args.transport == "http":
+        server.run("streamable-http", host=args.host, port=args.port)
+    else:
+        server.run("stdio")
     return 0
 
 

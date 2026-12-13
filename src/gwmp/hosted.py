@@ -10,10 +10,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import httpx
-from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
-from mcp.shared.exceptions import McpError
+import httpx2
+from mcp import ClientSession, MCPError
+from mcp.client.streamable_http import streamable_http_client
 
 ENDPOINTS = {
     "gmail": "https://gmailmcp.googleapis.com/mcp/v1",
@@ -39,11 +38,11 @@ _SETUP_HINT = (
 )
 
 
-def _http_status_errors(exc: BaseException) -> list[httpx.HTTPStatusError]:
-    """Find HTTPStatusErrors, including inside ExceptionGroups raised by the anyio task group."""
-    if isinstance(exc, httpx.HTTPStatusError):
+def _http_status_errors(exc: BaseException) -> list[Any]:
+    """Find HTTP status errors (anything with a .response), including inside anyio ExceptionGroups."""
+    if getattr(getattr(exc, "response", None), "status_code", None) is not None:
         return [exc]
-    found: list[httpx.HTTPStatusError] = []
+    found: list[Any] = []
     for sub in getattr(exc, "exceptions", ()) or ():
         found += _http_status_errors(sub)
     if exc.__cause__ is not None:
@@ -59,8 +58,8 @@ def _describe(product: str, tool: str, exc: BaseException) -> str:
         except Exception:
             body = "<unreadable body>"
         hint = f" {_SETUP_HINT}" if r.status_code in (401, 403) else ""
-        return f"Hosted {product} MCP `{tool}` failed: HTTP {r.status_code} {r.reason_phrase}: {body}{hint}"
-    if isinstance(exc, McpError):
+        return f"Hosted {product} MCP `{tool}` failed: HTTP {r.status_code}: {body}{hint}"
+    if isinstance(exc, MCPError):
         return f"Hosted {product} MCP `{tool}` returned an MCP error: {exc.error.message}"
     return f"Hosted {product} MCP `{tool}` failed: {type(exc).__name__}: {exc}"
 
@@ -82,10 +81,11 @@ async def call_tool(product: str, tool: str, arguments: dict[str, Any], access_t
     url = ENDPOINTS[product]
     headers = {"Authorization": f"Bearer {access_token}"}
     try:
-        async with streamablehttp_client(url, headers=headers, timeout=timeout) as (read, write, _sid):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                result = await session.call_tool(tool, {k: v for k, v in arguments.items() if v is not None})
+        async with httpx2.AsyncClient(headers=headers, timeout=timeout) as http:
+            async with streamable_http_client(url, http_client=http) as streams:
+                async with ClientSession(streams[0], streams[1]) as session:
+                    await session.initialize()
+                    result = await session.call_tool(tool, {k: v for k, v in arguments.items() if v is not None})
     except HostedMCPError:
         raise
     except Exception as e:  # ExceptionGroup from anyio, httpx and MCP errors
